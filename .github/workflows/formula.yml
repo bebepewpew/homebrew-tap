@@ -63,11 +63,13 @@ jobs:
 
       - name: Audit against homebrew-core house style
         shell: bash
-        # Advisory, not a gate. `--strict` enforces conventions written for
-        # homebrew-core (livecheck blocks, versioned-formula rules) that a
-        # third-party tap is not obliged to satisfy. Read it, do not obey it
-        # blindly. Promote it to a gate once a real run shows it is clean.
-        continue-on-error: true
+        # `--strict` enforces conventions written for homebrew-core, which a
+        # third-party tap is not obliged to satisfy — but the formula passes
+        # them today, so hold the line rather than drift. Homebrew adds rules
+        # over time, so if this fails on a house-style change nobody made, the
+        # answer may well be to narrow the invocation. It is deliberately NOT
+        # part of the release workflow's pre-publish check for that reason: a
+        # new lint rule must never be able to block shipping a release.
         run: brew audit --strict --online bebepewpew/tap/quotabar
 
       - name: Install from source
