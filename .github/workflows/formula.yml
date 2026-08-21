@@ -1,10 +1,11 @@
 name: Formula
 
-# The formula is verified here rather than in the QuotaBar repository, because
-# this is where it lives and because `url` points at the last published release
-# rather than at anyone's working tree. This proves the formula INSTALLS; it
-# says nothing about whether QuotaBar's current source builds, which QuotaBar's
-# own CI covers. Do not delete this as redundant with that.
+# Every formula in this tap is audited, installed and tested here. Formulae are
+# verified in the tap rather than in the project repositories they package,
+# because a formula's `url` points at a published release rather than at anyone's
+# working tree. This proves a formula INSTALLS; it says nothing about whether the
+# project's current source builds, which the project's own CI covers. Do not
+# delete this as redundant with that.
 #
 # It exists because it did not: a release once shipped a placeholder
 # `sha256 "0000...0"` and `brew install` failed for everyone, with nothing
@@ -14,8 +15,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The formula pins a source tarball on github.com. A weekly run catches the
-  # upstream URL going away without waiting for the next release to notice.
+  # Formulae pin source tarballs on github.com. A weekly run catches an upstream
+  # URL going away without waiting for the next release to notice.
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -28,13 +29,53 @@ permissions:
   contents: read
 
 jobs:
+  discover:
+    name: Discover formulae
+    runs-on: ubuntu-latest
+    outputs:
+      formulae: ${{ steps.list.outputs.formulae }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: List Formula/*.rb
+        id: list
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Discovered, not hardcoded: this tap is expected to carry more tools
+          # over time, and a new one must be verified the day it lands rather
+          # than whenever somebody remembers to edit this file.
+          formulae="$(
+            find Formula -maxdepth 1 -name '*.rb' -type f \
+              -exec basename {} .rb \; | sort | jq -R . | jq -sc .
+          )"
+          if [ "$formulae" = "[]" ]; then
+            echo "::error::no formulae found in Formula/" >&2
+            exit 1
+          fi
+          echo "formulae=${formulae}" >> "$GITHUB_OUTPUT"
+          echo "Will verify: ${formulae}"
+
   formula:
-    name: Audit, install and test
+    name: ${{ matrix.formula }}
+    needs: discover
     runs-on: macos-15
+    # A hung `brew install --build-from-source` should not sit for the default
+    # 360 minutes.
+    timeout-minutes: 45
+    strategy:
+      # One broken formula should not hide the state of the others.
+      fail-fast: false
+      matrix:
+        formula: ${{ fromJSON(needs.discover.outputs.formulae) }}
     env:
       HOMEBREW_NO_ANALYTICS: 1
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
+      # `brew audit --online` calls the GitHub API; unauthenticated it shares the
+      # runner's IP rate limit.
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+      FORMULA: bebepewpew/tap/${{ matrix.formula }}
     steps:
       - name: Check out the tap
         uses: actions/checkout@v6
@@ -50,42 +91,45 @@ jobs:
           mkdir -p "$taps"
           ln -sfn "$GITHUB_WORKSPACE" "$taps/homebrew-tap"
           brew tap
-          test -f "$taps/homebrew-tap/Formula/quotabar.rb"
+
+          # `brew tap` exits 0 whether or not the tap appeared, and resolving a
+          # formula by name can auto-tap from the network — HOMEBREW_NO_AUTO_UPDATE
+          # disables updating, not auto-tapping. Without this, every check below
+          # could pass against a formula fetched from the remote instead of the
+          # one in this commit. Compare contents, not paths: the file is reached
+          # through a symlink.
+          resolved="$(brew formula "$FORMULA")"
+          if ! cmp -s "$resolved" "$GITHUB_WORKSPACE/Formula/${{ matrix.formula }}.rb"; then
+            echo "::error::brew resolved ${resolved}, which is not this commit's formula" >&2
+            exit 1
+          fi
 
       - name: Audit
         shell: bash
-        run: |
-          set -euo pipefail
-          # `--online` is the gate that matters: it fetches the URL and checks
-          # the checksum and the homepage, which is exactly the failure that
-          # shipped once already.
-          brew audit --online bebepewpew/tap/quotabar
+        # `--online` is the gate that matters: it fetches the URL and checks the
+        # checksum and the homepage, which is exactly the failure that shipped
+        # once already.
+        run: brew audit --online "$FORMULA"
 
       - name: Audit against homebrew-core house style
         shell: bash
         # `--strict` enforces conventions written for homebrew-core, which a
-        # third-party tap is not obliged to satisfy — but the formula passes
-        # them today, so hold the line rather than drift. Homebrew adds rules
-        # over time, so if this fails on a house-style change nobody made, the
-        # answer may well be to narrow the invocation. It is deliberately NOT
-        # part of the release workflow's pre-publish check for that reason: a
-        # new lint rule must never be able to block shipping a release.
-        run: brew audit --strict --online bebepewpew/tap/quotabar
+        # third-party tap is not obliged to satisfy — but the formulae pass them
+        # today, so hold the line rather than drift. Homebrew adds rules over
+        # time, so if this fails on a house-style change nobody made, the answer
+        # may well be to narrow the invocation. It is deliberately NOT part of a
+        # release workflow's pre-publish check, where a new lint rule must never
+        # be able to block shipping.
+        run: brew audit --strict --online "$FORMULA"
 
       - name: Install from source
         shell: bash
         run: |
           set -euo pipefail
-          # The formula has `depends_on xcode: ["16.0", :build]` and no bottle,
-          # so this is the real user path end to end.
-          brew install --build-from-source --verbose bebepewpew/tap/quotabar
+          # No bottles are published for this tap, so this is the real user path
+          # end to end.
+          brew install --build-from-source --verbose "$FORMULA"
 
       - name: Test
         shell: bash
-        run: |
-          set -euo pipefail
-          brew test bebepewpew/tap/quotabar
-          # Belt and braces: `brew test` runs the formula's `test do` block, so
-          # assert the binary is actually on PATH and self-consistent too.
-          quotabar --version
-          quotabar --help | grep -q USAGE
+        run: brew test "$FORMULA"
