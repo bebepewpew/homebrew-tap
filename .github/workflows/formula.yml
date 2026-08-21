@@ -1,0 +1,89 @@
+name: Formula
+
+# The formula is verified here rather than in the QuotaBar repository, because
+# this is where it lives and because `url` points at the last published release
+# rather than at anyone's working tree. This proves the formula INSTALLS; it
+# says nothing about whether QuotaBar's current source builds, which QuotaBar's
+# own CI covers. Do not delete this as redundant with that.
+#
+# It exists because it did not: a release once shipped a placeholder
+# `sha256 "0000...0"` and `brew install` failed for everyone, with nothing
+# anywhere running `brew audit`, `brew install` or `brew test` to catch it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The formula pins a source tarball on github.com. A weekly run catches the
+  # upstream URL going away without waiting for the next release to notice.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: formula-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  formula:
+    name: Audit, install and test
+    runs-on: macos-15
+    env:
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Check out the tap
+        uses: actions/checkout@v6
+
+      - name: Register the checkout as a tap
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Homebrew discovers taps by directory layout, so symlinking the
+          # checkout into place tests THIS commit rather than what is on the
+          # remote. `brew tap ... <url>` would clone the remote and test that.
+          taps="$(brew --repository)/Library/Taps/bebepewpew"
+          mkdir -p "$taps"
+          ln -sfn "$GITHUB_WORKSPACE" "$taps/homebrew-tap"
+          brew tap
+          test -f "$taps/homebrew-tap/Formula/quotabar.rb"
+
+      - name: Audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `--online` is the gate that matters: it fetches the URL and checks
+          # the checksum and the homepage, which is exactly the failure that
+          # shipped once already.
+          brew audit --online bebepewpew/tap/quotabar
+
+      - name: Audit against homebrew-core house style
+        shell: bash
+        # Advisory, not a gate. `--strict` enforces conventions written for
+        # homebrew-core (livecheck blocks, versioned-formula rules) that a
+        # third-party tap is not obliged to satisfy. Read it, do not obey it
+        # blindly. Promote it to a gate once a real run shows it is clean.
+        continue-on-error: true
+        run: brew audit --strict --online bebepewpew/tap/quotabar
+
+      - name: Install from source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The formula has `depends_on xcode: ["16.0", :build]` and no bottle,
+          # so this is the real user path end to end.
+          brew install --build-from-source --verbose bebepewpew/tap/quotabar
+
+      - name: Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew test bebepewpew/tap/quotabar
+          # Belt and braces: `brew test` runs the formula's `test do` block, so
+          # assert the binary is actually on PATH and self-consistent too.
+          quotabar --version
+          quotabar --help | grep -q USAGE
