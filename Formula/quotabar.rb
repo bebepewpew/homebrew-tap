@@ -3,24 +3,28 @@
 #   brew tap bebepewpew/tap
 #   brew install quotabar
 #
-# No tap URL is needed: `brew tap bebepewpew/tap` resolves to
-# github.com/bebepewpew/homebrew-tap by Homebrew's own naming convention.
+# THIS FILE IS THE SOURCE OF TRUTH, AND IT IS NOT A TAP. Homebrew installs from
+# bebepewpew/homebrew-tap; the release workflow copies this file there, rewrites
+# `url` and `sha256`, and only pushes once it has audited, installed and tested
+# the result. It lives here rather than in the tap because `install` and `test`
+# below execute on every user's machine, so they belong behind this repository's
+# branch protection and review. The tap is generated output; edits made directly
+# there are overwritten by the next release.
+#
+# `url` and `sha256` are the only lines the workflow rewrites, and it does so
+# with a line-anchored substitution, so keep each on a line of its own. They
+# track the last published release; a stale pair here is harmless because the
+# workflow replaces them before anything installs from them.
 #
 # It builds from source deliberately. A downloaded Mach-O that Apple has not
 # notarized gets the com.apple.quarantine attribute and Gatekeeper blocks it on
 # first run; a binary compiled on the installing machine never carries that
 # attribute, so `brew install` just works.
-#
-# THIS FILE IS GENERATED PER RELEASE. The release workflow in
-# bebepewpew/quotabar rewrites `url` and `sha256` and pushes the result here.
-# Keep those two lines each on one line of their own: the workflow rewrites them
-# with a line-anchored substitution. Hand edits to them are overwritten by the
-# next release.
 class Quotabar < Formula
   desc "Quota monitor for the Codex, Claude Code and Gemini CLIs"
   homepage "https://github.com/bebepewpew/quotabar"
-  url "https://github.com/bebepewpew/quotabar/archive/refs/tags/v0.1.0.tar.gz"
-  sha256 "1d621b318af73a3c093c7bfe9a1461dc39df5917d771ec33a63c5b58b95a0c31"
+  url "https://github.com/bebepewpew/quotabar/archive/refs/tags/v0.2.0.tar.gz"
+  sha256 "5d0a91bfe24b3950f948fca2afebd8695b22684ed2a569dcbb70c6cc6399a92b"
   license "MIT"
   head "https://github.com/bebepewpew/quotabar.git", branch: "main"
 
